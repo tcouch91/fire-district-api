@@ -1,5 +1,6 @@
 import geopandas as gpd
-from shapely.geometry import Point
+import shapely
+from shapely.geometry import Point, mapping
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from geopy.geocoders import ArcGIS
@@ -47,6 +48,19 @@ try:
 except Exception as e:
     print(f"Error loading GeoJSON: {e}")
     gdf = None
+
+# Each district is split into many polygons in the source data. Merge them into
+# one outline per district so the website can draw it on a map. The outline is
+# simplified (~5 m) and rounded (~1 m) to keep responses small.
+district_outlines = {}
+if gdf is not None:
+    try:
+        for name, geom in gdf.dissolve(by='fire_service_provider').geometry.items():
+            outline = geom.simplify(0.00005, preserve_topology=True)
+            district_outlines[name] = mapping(shapely.set_precision(outline, 1e-5))
+        print(f"Built outlines for {len(district_outlines)} districts.")
+    except Exception as e:
+        print(f"Error building district outlines: {e}")
 
 geolocator = ArcGIS(user_agent="fire_district_locator", timeout=10)
 
@@ -98,7 +112,9 @@ def check_address():
                 'geocoded_address': geocoded_address,
                 'latitude': lat,
                 'longitude': lon,
-                'district': district_name
+                'district': district_name,
+                # GeoJSON geometry of the matched district, or null if none
+                'district_geometry': district_outlines.get(district_name)
             })
         else:
             return jsonify({
